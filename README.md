@@ -441,161 +441,163 @@ API security will be addressed in the next implementation stage.
 
 ### Phase 8 — Kubernetes Network Isolation
 
-**Status: Completed**
-
-Implemented Kubernetes NetworkPolicies to restrict network access to PostgreSQL.
+**Status:** Completed and verified in K3s.
 
 #### Security Objective
 
-Reduce lateral movement by preventing unrelated application workloads from connecting directly to the customer database.
+Reduce lateral movement by restricting network access to the PostgreSQL database. Unrelated workloads should not be able to establish direct connections to the database, while the authorised Flask application must remain functional.
 
 #### Implementation
 
-- Created a PostgreSQL ingress NetworkPolicy.
-- Restricted incoming TCP connections on port 5432.
-- Allowed connections from Pods labelled `app=customer-api`.
-- Denied connections from unrelated application Pods.
-- Retained access for the authorised Flask application.
+Implemented a Kubernetes ingress NetworkPolicy targeting PostgreSQL Pods.
+
+**Configuration:** `k8s/networkpolicy-postgres.yaml`
+
+- Selects database Pods labelled `app=postgres`.
+- Permits TCP traffic on port `5432` from Pods labelled `app=customer-api` in the same namespace.
+- Restricts other ordinary Pod-to-database ingress traffic.
+- Preserves internal Flask-to-PostgreSQL connectivity.
 
 #### Security Validation
 
-| Test | Expected | Actual |
-|---|---|---|
-| Unauthorised Pod → PostgreSQL | Blocked | No response, exit code 2 |
-| Flask API → PostgreSQL | Allowed | HTTP 200, customer records returned |
-| NetworkPolicy configuration | Applied | Verified using kubectl describe |
+| Test | Expected | Observed | Result |
+|---|---|---|---|
+| Unauthorised Pod → PostgreSQL | Denied | No response; exit code 2 | Passed |
+| Flask API → PostgreSQL | Allowed | HTTP 200; customer records returned | Passed |
+| NetworkPolicy configuration | Correct selectors and port | Verified using `kubectl describe` | Passed |
+
+The unauthorised test Pod failed to establish a database connection after the policy was applied. Meanwhile, the Flask API continued retrieving customer records successfully.
 
 #### Security Outcome
 
-The NetworkPolicy successfully restricted PostgreSQL connectivity while allowing the authorised application to continue functioning.
+**Database ingress isolation was verified without disrupting the authorised application.**
 
-This demonstrates workload-level network segmentation and reduces the potential attack surface of the database.
+This control reduces the ability of an unrelated compromised workload to move laterally towards the customer database.
 
 #### Residual Risk
 
-NetworkPolicies rely on Pod labels and do not provide user authentication or database authorisation.
+NetworkPolicies depend on Pod labels and the cluster's network policy enforcement. They do not provide application authentication or database authorisation.
 
-A compromised authorised application may still access the database using its legitimate permissions.
+A compromised authorised API Pod could still reach PostgreSQL. Additional work is required for default-deny egress rules, Kubernetes RBAC and stronger workload identity controls.
 
-Further hardening will include Kubernetes RBAC, workload identity restrictions and API authentication.
+---
 
+### Phase 9 — API Authentication and Authorisation
 
-### Stage 14 — API Authentication and Authorisation
+**Status:** Implemented and verified locally. Kubernetes rollout pending.
 
-**Status: Local implementation and testing completed; Kubernetes deployment pending.**
+**Build milestone:** Stage 14
 
-Implemented JWT authentication and customer-level authorisation
-for the Flask Customer API.
+#### Security Objective
 
-#### Security Objectives
+Protect customer information against unauthenticated requests and prevent authenticated users from accessing records they do not own.
 
-- Prevent unauthenticated access to customer records.
-- Validate JWT signatures and required token claims.
-- Prevent users from accessing other customers' records.
-- Reduce the risk of Broken Object Level Authorisation (BOLA).
-- Demonstrate security control effectiveness through testing.
+This phase addresses:
 
-#### JWT Authentication
+- **OWASP API2:2023:** Broken Authentication.
+- **OWASP API1:2023:** Broken Object Level Authorisation (BOLA).
 
-Implemented JWT authentication middleware using PyJWT.
+#### Implementation
 
-The middleware validates:
+**Authentication — JWT**
 
-- Token signature using HS256.
-- Token expiration.
-- Token issuer.
-- Token audience.
-- Required identity claims.
-- Bearer token format.
+Implemented authentication middleware using PyJWT.
 
-JWT signing credentials are stored outside the application
-source code and excluded from Git and Docker build contexts.
+- Requires Bearer tokens for customer endpoints.
+- Validates the JWT signature using an explicitly configured HS256 algorithm.
+- Validates expiration, issuer and audience claims.
+- Requires a valid subject claim.
+- Keeps the health endpoint accessible for monitoring.
+- Stores the signing key outside source control and the container build context.
 
-#### Authentication Testing
+**Authorisation — Customer Ownership**
 
-| Test | Expected | Actual |
-|---|---|---|
-| Health endpoint without token | HTTP 200 | Passed |
-| Customer endpoint without token | HTTP 401 | Passed |
-| Invalid JWT | HTTP 401 | Passed |
-| Expired JWT | HTTP 401 | Passed |
-| Valid JWT | HTTP 200 | Passed |
+Introduced the `owner_subject` field in PostgreSQL using a transactional schema migration.
 
-#### Broken Object Level Authorisation (BOLA)
+Migration: `db/migrations/001_customer_ownership.sql`
 
-During security testing, an authenticated user could
-retrieve another user's customer record.
+| Customer | Assigned identity |
+|---|---|
+| Test Customer One | `lab-user-1` |
+| Test Customer Two | `lab-user-2` |
 
-**Vulnerable behaviour:**
+Updated customer queries to filter using the subject from the validated JWT.
 
-- Authenticated identity: lab-user-1
-- Requested resource: /customers/2
-- Actual response: HTTP 200
-- Impact: Unauthorised access to fictional customer data.
+Both `/customers` and `/customers/<id>` now enforce ownership.
 
-The application authenticated requests but did not verify
-whether the requesting user owned the customer record.
+#### Security Finding — Broken Object Level Authorisation
+
+During testing, an authenticated request using `lab-user-1` successfully retrieved Customer 2's fictional information.
+
+**Initial result:** HTTP 200 — unauthorised record returned.
+
+The API verified the user's identity but did not verify ownership of the requested record.
+
+This demonstrated that authentication alone was insufficient to protect customer-level resources.
 
 #### Remediation
 
-Introduced an `owner_subject` column in PostgreSQL.
+Updated the database queries to enforce both the requested customer ID and the authenticated owner's identity.
 
-Each fictional customer was assigned a distinct owner:
+Unauthorised and nonexistent customer records now return HTTP 404 without exposing whether another user's record exists.
 
-| Customer | Owner |
-|---|---|
-| Customer 1 | lab-user-1 |
-| Customer 2 | lab-user-2 |
+#### Security Validation
 
-Updated Flask database queries to enforce ownership using
-the validated JWT subject.
+**JWT authentication tests**
 
-Both customer listing and individual customer retrieval
-now apply ownership-based filtering.
+| Test | Expected | Observed | Result |
+|---|---|---|---|
+| Public health check | HTTP 200 | HTTP 200 | Passed |
+| Missing JWT | HTTP 401 | HTTP 401 | Passed |
+| Invalid JWT | HTTP 401 | HTTP 401 | Passed |
+| Expired JWT | HTTP 401 | HTTP 401 | Passed |
+| Valid JWT | HTTP 200 | HTTP 200 | Passed |
 
-#### Authorisation Testing
+**Object-level authorisation tests**
 
-| Test | Expected | Actual |
+| Test | Expected | Observed | Result |
+|---|---|---|---|
+| User 1 → Customer 1 | HTTP 200 | HTTP 200 | Passed |
+| User 1 → Customer 2 | HTTP 404 | HTTP 404 | Passed |
+| User 2 → Customer 2 | HTTP 200 | HTTP 200 | Passed |
+| User 2 → Customer 1 | HTTP 404 | HTTP 404 | Passed |
+| User 1 → Customer listing | Customer 1 only | Customer 1 only | Passed |
+
+#### Before and After Remediation
+
+| Security behaviour | Before | After |
 |---|---|---|
-| User 1 accesses Customer 1 | HTTP 200 | Passed |
-| User 1 accesses Customer 2 | HTTP 404 | Passed |
-| User 2 accesses Customer 2 | HTTP 200 | Passed |
-| User 2 accesses Customer 1 | HTTP 404 | Passed |
-| User 1 lists customers | Only Customer 1 | Passed |
+| Unauthenticated customer retrieval | Allowed | Rejected locally |
+| Valid JWT required | No | Yes |
+| Customer ownership validation | Missing | Implemented |
+| User 1 accessing Customer 2 | HTTP 200 | HTTP 404 |
+| Customer listing | All records | Owner-filtered records |
 
 #### Security Outcome
 
-The BOLA vulnerability was reproduced and remediated
-in the local development environment.
+**The BOLA vulnerability was reproduced, remediated and successfully retested in the local Flask environment.**
 
-Before remediation, User 1 successfully retrieved
-Customer 2's record.
+The application now combines authentication with ownership-aware database queries to restrict access to customer information.
 
-After remediation, the same request returned HTTP 404.
+This demonstrates an end-to-end security engineering workflow:
 
-The API now enforces customer ownership in its database
-queries instead of relying solely on authentication.
+**Identify → Reproduce → Remediate → Validate**
 
-#### Residual Risks
+#### Residual Risk and Next Steps
 
-- Authentication currently uses manually generated lab JWTs.
-- The shared signing key requires secure Kubernetes deployment.
-- Authentication and authorisation have not yet been verified
-  against the updated Kubernetes workload.
-- The application database role can still read all customer
-  records directly; PostgreSQL Row-Level Security is not enabled.
-- Automated authentication regression tests are not yet in CI/CD.
-- A production deployment would require an appropriate identity
-  provider, key management and token lifecycle controls.
+The current JWT solution uses manually generated tokens and a shared signing secret for controlled laboratory testing.
 
-#### Next Steps
+The previously deployed Kubernetes version has not yet received these application changes. The PostgreSQL application role also retains table-level SELECT access, so direct database compromise remains a separate risk.
 
-1. Build and scan the updated container image.
+Remaining work:
+
+1. Build and security-scan the updated ARM64 image.
 2. Publish the verified image to GHCR.
-3. Create the JWT signing Secret in Kubernetes.
-4. Deploy the new image using an immutable digest.
-5. Repeat JWT and BOLA tests against Kubernetes.
-6. Automate authentication and authorisation regression tests.
+3. Configure the JWT signing key as a Kubernetes Secret.
+4. Deploy the updated application by immutable image digest.
+5. Repeat authentication and authorisation tests against K3s.
+6. Introduce automated security regression tests into CI/CD.
+7. Evaluate PostgreSQL Row-Level Security as defence in depth.
 
 ---
 
