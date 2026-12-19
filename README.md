@@ -484,7 +484,7 @@ A compromised authorised API Pod could still reach PostgreSQL. Additional work i
 
 ### Phase 9 — API Authentication and Authorisation
 
-**Status:** Implemented and verified locally. Kubernetes rollout pending.
+**Status:** Completed — Verified locally and in Kubernetes.
 
 **Build milestone:** Stage 14
 
@@ -583,21 +583,52 @@ This demonstrates an end-to-end security engineering workflow:
 
 **Identify → Reproduce → Remediate → Validate**
 
-#### Residual Risk and Next Steps
+#### Kubernetes Deployment Verification
 
-The current JWT solution uses manually generated tokens and a shared signing secret for controlled laboratory testing.
+**Verification date:** 19 December 2026
 
-The previously deployed Kubernetes version has not yet received these application changes. The PostgreSQL application role also retains table-level SELECT access, so direct database compromise remains a separate risk.
+Deployed the JWT-secured Flask Customer API to Raspberry Pi K3s
+using the verified ARM64 image published to GHCR.
 
-Remaining work:
+The application uses an immutable SHA256 image reference and
+retrieves its JWT signing secret from a Kubernetes Secret.
 
-1. Build and security-scan the updated ARM64 image.
-2. Publish the verified image to GHCR.
-3. Configure the JWT signing key as a Kubernetes Secret.
-4. Deploy the updated application by immutable image digest.
-5. Repeat authentication and authorisation tests against K3s.
-6. Introduce automated security regression tests into CI/CD.
-7. Evaluate PostgreSQL Row-Level Security as defence in depth.
+##### Security Test Results
+
+| Security Test | Expected | Actual | Status |
+|---|---|---|---|
+| Kubernetes rollout | Successful | Successful | Passed |
+| API health endpoint | HTTP 200 | HTTP 200 | Passed |
+| Missing JWT | HTTP 401 | HTTP 401 | Passed |
+| Invalid JWT | HTTP 401 | HTTP 401 | Passed |
+| Expired JWT | HTTP 401 | HTTP 401 | Passed |
+| User 1 → Customer 1 | HTTP 200 | HTTP 200 | Passed |
+| User 1 → Customer 2 | HTTP 404 | HTTP 404 | Passed |
+| User 2 → Customer 2 | HTTP 200 | HTTP 200 | Passed |
+| User 2 → Customer 1 | HTTP 404 | HTTP 404 | Passed |
+| User 1 customer listing | Customer 1 only | Customer 1 only | Passed |
+
+##### Security Outcome
+
+JWT authentication and customer ownership checks were successfully
+verified against the Kubernetes-deployed application.
+
+The BOLA vulnerability was reproduced before remediation and
+blocked after implementing ownership-aware database queries.
+
+This demonstrates the security engineering lifecycle:
+
+**Identify → Reproduce → Remediate → Deploy → Verify**
+
+#### Residual Risk
+
+- JWTs are manually issued for controlled lab testing.
+- The shared signing secret requires lifecycle management.
+- Compromise of the authorised application or database credentials
+  could still expose customer data.
+- PostgreSQL Row-Level Security is not yet implemented.
+- Automated security regression tests are not yet integrated into CI/CD.
+- A production implementation would use a trusted identity provider.
 
 ---
 

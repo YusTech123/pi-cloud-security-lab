@@ -37,13 +37,17 @@ spec:
 
       containers:
         - name: customer-api
-          image: ghcr.io/yustech123/pi-cloud-security-lab@sha256:bd677eaf92f4f6e0f1af54f181da135d05c046acaffaefe05d69714311e7f5e1
+
+          # Verified ARM64 image from GHCR
+          image: ghcr.io/yustech123/pi-cloud-security-lab@sha256:575fd6c9fdce4685a93aa490761c465b80547fd23dc4be1256cb37a7950462db
+
           imagePullPolicy: IfNotPresent
 
           ports:
             - containerPort: 8000
 
           env:
+            # PostgreSQL configuration
             - name: DB_HOST
               value: postgres
 
@@ -61,6 +65,13 @@ spec:
                 secretKeyRef:
                   name: customer-api-db
                   key: DB_PASSWORD
+
+            # Stage 14: JWT signing secret
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: customer-api-jwt
+                  key: JWT_SECRET
 
           securityContext:
             allowPrivilegeEscalation: false
