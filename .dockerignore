@@ -21,3 +21,5 @@ db/
 k8s/
 README.md
 *.log
+.jwt-secret
+*.bak
