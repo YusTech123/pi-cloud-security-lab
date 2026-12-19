@@ -480,6 +480,125 @@ A compromised authorised application may still access the database using its leg
 Further hardening will include Kubernetes RBAC, workload identity restrictions and API authentication.
 
 
+### Stage 14 — API Authentication and Authorisation
+
+**Status: Local implementation and testing completed; Kubernetes deployment pending.**
+
+Implemented JWT authentication and customer-level authorisation
+for the Flask Customer API.
+
+#### Security Objectives
+
+- Prevent unauthenticated access to customer records.
+- Validate JWT signatures and required token claims.
+- Prevent users from accessing other customers' records.
+- Reduce the risk of Broken Object Level Authorisation (BOLA).
+- Demonstrate security control effectiveness through testing.
+
+#### JWT Authentication
+
+Implemented JWT authentication middleware using PyJWT.
+
+The middleware validates:
+
+- Token signature using HS256.
+- Token expiration.
+- Token issuer.
+- Token audience.
+- Required identity claims.
+- Bearer token format.
+
+JWT signing credentials are stored outside the application
+source code and excluded from Git and Docker build contexts.
+
+#### Authentication Testing
+
+| Test | Expected | Actual |
+|---|---|---|
+| Health endpoint without token | HTTP 200 | Passed |
+| Customer endpoint without token | HTTP 401 | Passed |
+| Invalid JWT | HTTP 401 | Passed |
+| Expired JWT | HTTP 401 | Passed |
+| Valid JWT | HTTP 200 | Passed |
+
+#### Broken Object Level Authorisation (BOLA)
+
+During security testing, an authenticated user could
+retrieve another user's customer record.
+
+**Vulnerable behaviour:**
+
+- Authenticated identity: lab-user-1
+- Requested resource: /customers/2
+- Actual response: HTTP 200
+- Impact: Unauthorised access to fictional customer data.
+
+The application authenticated requests but did not verify
+whether the requesting user owned the customer record.
+
+#### Remediation
+
+Introduced an `owner_subject` column in PostgreSQL.
+
+Each fictional customer was assigned a distinct owner:
+
+| Customer | Owner |
+|---|---|
+| Customer 1 | lab-user-1 |
+| Customer 2 | lab-user-2 |
+
+Updated Flask database queries to enforce ownership using
+the validated JWT subject.
+
+Both customer listing and individual customer retrieval
+now apply ownership-based filtering.
+
+#### Authorisation Testing
+
+| Test | Expected | Actual |
+|---|---|---|
+| User 1 accesses Customer 1 | HTTP 200 | Passed |
+| User 1 accesses Customer 2 | HTTP 404 | Passed |
+| User 2 accesses Customer 2 | HTTP 200 | Passed |
+| User 2 accesses Customer 1 | HTTP 404 | Passed |
+| User 1 lists customers | Only Customer 1 | Passed |
+
+#### Security Outcome
+
+The BOLA vulnerability was reproduced and remediated
+in the local development environment.
+
+Before remediation, User 1 successfully retrieved
+Customer 2's record.
+
+After remediation, the same request returned HTTP 404.
+
+The API now enforces customer ownership in its database
+queries instead of relying solely on authentication.
+
+#### Residual Risks
+
+- Authentication currently uses manually generated lab JWTs.
+- The shared signing key requires secure Kubernetes deployment.
+- Authentication and authorisation have not yet been verified
+  against the updated Kubernetes workload.
+- The application database role can still read all customer
+  records directly; PostgreSQL Row-Level Security is not enabled.
+- Automated authentication regression tests are not yet in CI/CD.
+- A production deployment would require an appropriate identity
+  provider, key management and token lifecycle controls.
+
+#### Next Steps
+
+1. Build and scan the updated container image.
+2. Publish the verified image to GHCR.
+3. Create the JWT signing Secret in Kubernetes.
+4. Deploy the new image using an immutable digest.
+5. Repeat JWT and BOLA tests against Kubernetes.
+6. Automate authentication and authorisation regression tests.
+
+---
+
 ## CI/CD and Software Supply Chain
 
 The CI/CD pipeline implements automated security checks before allowing a container image to be published.
@@ -566,8 +685,8 @@ Kubernetes deployments will reference the immutable image digest rather than a m
 | Immutable image deployment | Image substitution | Digest available; deployment pending |
 | NetworkPolicies | Unnecessary network reachability | Planned |
 | Kubernetes workload identity | Excessive workload permissions | Planned |
-| API authentication | Unauthorised API access | Planned |
-| API authorisation | Unauthorised access to customer records | Planned |
+| API authentication | Unauthorised API access | Local JWT tests passed; Kubernetes rollout pending |
+| API authorisation | Unauthorised access to customer records | Local BOLA remediation verified; Kubernetes rollout pending |
 | SAST, SCA and secrets scanning | Vulnerable code and exposed credentials | Planned |
 | Runtime detection | Undetected malicious activity | Planned |
 
@@ -891,7 +1010,9 @@ curl -i http://127.0.0.1:5000/customers/999
 - [ ] Enforce Restricted Pod Security Standards.
 - [ ] Implement default-deny network policies and API egress restrictions.
 - [ ] Review Kubernetes RBAC and workload identity permissions.
-- [ ] Implement API authentication and authorisation.
+- [x] Implement and locally test JWT authentication.
+- [x] Implement and locally test customer ownership authorisation.
+- [ ] Deploy and verify authentication and authorisation in Kubernetes.
 - [ ] Implement additional API input validation.
 - [ ] Implement SAST, SCA and secrets scanning.
 - [ ] Harden the software supply chain with action SHA pinning and image signing.
