@@ -632,6 +632,75 @@ This demonstrates the security engineering lifecycle:
 
 ---
 
+### Phase 10 — Automated Security Regression Testing
+
+**Status:** Implemented and verified locally and in GitHub Actions.
+
+#### Security Objective
+
+Prevent application changes from silently reintroducing
+authentication or customer-level authorisation vulnerabilities.
+
+#### Implementation
+
+Introduced pytest-based security regression tests into the
+GitHub Actions CI pipeline.
+
+- Created 13 automated authentication and authorisation tests.
+- Used Flask's test client to exercise the actual API endpoints.
+- Used a simulated PostgreSQL connection to isolate test execution.
+- Added security testing before container image construction.
+- Configured test failures to stop the CI job.
+- Kept test dependencies separate from production dependencies.
+
+#### Security Validation
+
+| Security Test | Result |
+|---|---|
+| JWT authentication tests | 7 passed |
+| Customer ownership test cases | 6 passed |
+| Secure application test suite | 13 passed |
+| Deliberate BOLA regression | 4 failures detected |
+| GitHub Actions regression detection | Failed as expected |
+| Container build after test failure | Not executed |
+| Image publishing after failure | Not executed |
+
+#### Controlled Regression Experiment
+
+A temporary branch, `test/bola-regression`, deliberately
+removed the ownership restriction from the individual
+customer lookup query.
+
+The security test suite detected the missing ownership
+condition and failed four test cases.
+
+GitHub Actions reproduced the failure and exited with
+status code 1 before the container build.
+
+The experimental pull request was closed without merging,
+and the temporary branch was deleted.
+
+#### Security Outcome
+
+**Automated regression detection successfully verified.**
+
+The test suite now provides a repeatable mechanism for
+detecting this specific BOLA regression during CI.
+
+Evidence demonstrates both successful testing of secure
+code and failure when the ownership control was removed.
+
+#### Residual Risk
+
+- Unit tests use a simulated database rather than real PostgreSQL.
+- Additional integration testing is needed for database behaviour.
+- The current test suite checks known authentication and
+  authorisation scenarios, not every possible vulnerability.
+- GitHub repository rules must enforce required status checks
+  before merging to guarantee a pre-merge gate.
+
+---
+
 ## CI/CD and Software Supply Chain
 
 The CI/CD pipeline implements automated security checks before allowing a container image to be published.
@@ -1045,7 +1114,7 @@ curl -i http://127.0.0.1:5000/customers/999
 - [ ] Review Kubernetes RBAC and workload identity permissions.
 - [x] Implement and locally test JWT authentication.
 - [x] Implement and locally test customer ownership authorisation.
-- [ ] Deploy and verify authentication and authorisation in Kubernetes.
+- [x] Deploy and verify authentication and authorisation in Kubernetes.
 - [ ] Implement additional API input validation.
 - [ ] Implement SAST, SCA and secrets scanning.
 - [ ] Harden the software supply chain with action SHA pinning and image signing.
@@ -1062,6 +1131,10 @@ curl -i http://127.0.0.1:5000/customers/999
 - [x] Verify container registry publishing.
 - [x] Verify Kubernetes application deployment.
 - [x] Verify database network isolation.
+- [x] Implement 13 automated JWT and BOLA security tests.
+- [x] Integrate security regression tests into GitHub Actions.
+- [x] Verify CI failure using a controlled BOLA regression.
+- [ ] Enforce required security checks with GitHub branch rules.
 - [ ] Create detailed threat model covering five scenarios.
 - [ ] Diagram a complete attack path.
 - [ ] Perform realistic attack-path testing.
