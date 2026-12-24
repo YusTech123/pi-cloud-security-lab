@@ -144,9 +144,8 @@ def get_customer(customer_id):
                     SELECT id, name, email
                     FROM public.customers
                     WHERE id = %s
-                      AND owner_subject = %s
                     """,
-                    (customer_id, g.auth_subject)
+                    (customer_id,)
                 )
 
                 customer = cursor.fetchone()
