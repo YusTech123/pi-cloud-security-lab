@@ -19,7 +19,7 @@ The objective is to demonstrate how a cloud-native application can be designed, 
 
 Rather than simply deploying security tools, this project focuses on understanding realistic attack paths, implementing appropriate security controls, validating their effectiveness and reducing the potential blast radius of a compromise.
 
-**Project status:** In progress — Application integration, containerisation, CI/CD security scanning and container registry publishing completed.
+**Project status:** Active development — Stages 1–16 implemented and verified. Additional runtime and Kubernetes security hardening remains.
 
 ---
 
@@ -59,96 +59,88 @@ Rather than simply deploying security tools, this project focuses on understandi
 
 ## Architecture
 
-The application consists of a Python Flask REST API backed by a PostgreSQL database.
+The lab runs on a Raspberry Pi 5 using K3s Kubernetes.
 
-GitHub provides source control, GitHub Actions handles container builds and security scanning, and GitHub Container Registry (GHCR) stores verified container images.
+A Flask REST API retrieves fictional customer records from a
+PostgreSQL StatefulSet. The application uses JWT authentication,
+customer-level authorisation, restricted database permissions
+and Kubernetes workload security controls.
 
-The Raspberry Pi acts as the local Kubernetes environment, providing a practical and cost-effective platform for implementing and testing cloud-native security controls.
+GitHub Actions performs automated security testing before
+building and publishing verified ARM64 container images.
 
-### Target Architecture
+### Current Architecture
 
 ```mermaid
 flowchart TD
     A[Developer] --> B[GitHub Repository]
+    B --> C[Security Regression Tests]
+    C --> D[Bandit SAST]
+    D --> E[pip-audit SCA]
+    E --> F[Gitleaks Secret Scanning]
+    F --> G[ARM64 Container Build]
+    G --> H[Non-root and Health Checks]
+    H --> I[Trivy Image Scan]
+    I --> J{Security Gate}
+    J -->|Failed| K[Block Release]
+    J -->|Passed on main| L[Publish to GHCR]
 
-    subgraph CI["GitHub Actions - CI/CD"]
-        C[ARM64 Container Build]
-        D[Non-root Verification]
-        E[Application Health Check]
-        F[Trivy Vulnerability Scan]
-        G{Security Gate}
-        C --> D --> E --> F --> G
+    L -. Verified Image Digest .-> M[Flask API on K3s]
+
+    subgraph Raspberry Pi 5
+        M -->|Restricted DB Identity| N[PostgreSQL]
+        N --> O[Persistent Storage]
+        P[JWT Authentication] -.-> M
+        Q[Customer Ownership Checks] -.-> M
+        R[NetworkPolicy] -.-> N
     end
-
-    B --> C
-    G -->|Passed| H[GitHub Container Registry]
-    G -->|Failed| I[Remediation Required]
-
-    subgraph PI["Raspberry Pi 5 - K3s Kubernetes"]
-        subgraph NS["devsecops-lab Namespace"]
-            J[Flask API Deployment]
-            K[Internal Kubernetes Service]
-            L[PostgreSQL StatefulSet]
-            M[Persistent Volume]
-            N[Application Database Secret]
-            O[PostgreSQL Admin Secret]
-
-            K --> J
-            J -->|Restricted DB Identity| L
-            L --> M
-            N --> J
-            O --> L
-        end
-    end
-
-    H -. Deployment pending .-> J
-    P[API Client] -. Planned access .-> K
-
-    Q[Pod Security Admission] -.-> J
-    Q -.-> L
-    R[NetworkPolicies - Planned] -.-> J
-    R -.-> L
 ```
 
-### Current Architecture
+### Deployment Status
 
-- PostgreSQL is running inside the K3s cluster.
-- Flask has been developed and tested on the Raspberry Pi host.
-- Flask communicates with PostgreSQL through temporary Kubernetes port-forwarding during development.
-- The Flask container image has been successfully built, tested and published to GHCR.
-- Deployment of the Flask container into Kubernetes is the next milestone.
+- Flask API deployed to K3s.
+- PostgreSQL StatefulSet and persistent storage configured.
+- Internal Kubernetes Service provides application connectivity.
+- JWT authentication and BOLA protection verified in Kubernetes.
+- PostgreSQL ingress NetworkPolicy implemented and tested.
+- Non-root container execution and ServiceAccount token isolation verified.
+- Kubernetes deployment references an immutable container digest.
+- GitHub Actions publishes tested ARM64 images to GHCR.
+
+**Important:** Publishing a newer image to GHCR does not
+automatically deploy it to K3s. Deployment updates require
+separate validation and rollout.
 
 The API is not intentionally exposed to the public internet.
-
----
 
 ## Technology Stack
 
 | Component | Technology |
 |---|---|
-| Hardware | Raspberry Pi 5 - 16 GB RAM |
-| Operating System | Raspberry Pi OS - Debian 12 Bookworm |
-| Kernel Architecture | ARM64 (aarch64) |
-| Host Userspace | ARM 32-bit (armhf) |
-| Container Orchestration | Kubernetes (K3s) |
-| Kubernetes Version | v1.37.1+k3s1 |
+| Hardware | Raspberry Pi 5, 16 GB RAM |
+| Operating System | Raspberry Pi OS, Debian 12 |
+| Architecture | ARM64 |
+| Kubernetes | K3s |
 | Container Runtime | containerd |
 | Backend | Python Flask |
 | Application Server | Gunicorn |
 | Database | PostgreSQL 16 |
 | Database Driver | Psycopg 3 |
-| Containerisation | Docker |
-| Container Architecture | Linux ARM64 |
-| Persistent Storage | K3s Local Path Provisioner |
-| Version Control | Git and GitHub |
+| Authentication | PyJWT, HS256 lab tokens |
+| Authorisation | Customer ownership filtering |
+| Container Build | Docker on GitHub ARM64 runners |
+| Registry | GitHub Container Registry |
 | CI/CD | GitHub Actions |
-| Container Registry | GitHub Container Registry (GHCR) |
-| Vulnerability Scanning | Trivy |
-| Security Policies | Kubernetes Pod Security Admission |
-| Network Isolation | Kubernetes NetworkPolicies - planned |
-| Runtime Detection | Planned |
-
----
+| SAST | Bandit |
+| SCA | pip-audit |
+| Secret Scanning | Gitleaks |
+| Container Scanning | Trivy |
+| Regression Testing | pytest |
+| Dependency Integrity | SHA256-hashed requirements.lock |
+| Supply-chain Hardening | SHA-pinned GitHub Actions |
+| Admission Security | Pod Security Admission Baseline |
+| Network Isolation | PostgreSQL ingress NetworkPolicy |
+| Runtime Monitoring | Planned |
 
 ## Repository Structure
 
@@ -160,19 +152,26 @@ pi-cloud-security-lab/
 ├── app/
 │   └── main.py
 ├── db/
-│   └── init.sql
+│   ├── init.sql
+│   └── migrations/
+│       └── 001_customer_ownership.sql
 ├── k8s/
-│   └── postgres.yaml
+│   ├── customer-api.yaml
+│   ├── postgres.yaml
+│   └── networkpolicy-postgres.yaml
+├── tests/
+│   └── test_security.py
 ├── .dockerignore
 ├── .gitignore
 ├── Dockerfile
 ├── requirements.txt
+├── requirements.lock
+├── requirements-dev.txt
 └── README.md
 ```
 
-Additional Kubernetes manifests, architecture documentation, threat models and security evidence will be added as the project progresses.
-
----
+Local database passwords and JWT signing keys are not
+committed to the repository.
 
 ## Implementation Progress
 
@@ -257,6 +256,9 @@ The application initially used temporary in-memory customer records before being
 | /customers/999 | HTTP 404 | Passed |
 
 Only fictional customer records are used throughout this project.
+
+**Historical note:** These were initial API tests. Customer endpoints now require JWT authentication and enforce customer ownership following Stage 14.
+
 
 ---
 
@@ -360,7 +362,7 @@ The container image is built for Linux ARM64 using GitHub-hosted runners.
 - Dedicated non-root user.
 - Runtime user ID 10001.
 - PostgreSQL client library.
-- Python dependencies installed from a version-pinned requirements file.
+- Python dependencies installed from a SHA256 hash-locked requirements file.
 - Unnecessary packaging tools removed.
 - `.dockerignore` configured to exclude local environments and sensitive files.
 - Gunicorn used instead of the Flask development server.
@@ -430,11 +432,11 @@ The API is not intentionally exposed through a public Kubernetes Ingress or Load
 
 #### Residual Risk
 
-The customer endpoints currently lack application-level authentication and authorisation.
+The customer endpoints now require JWT authentication and enforce customer ownership following Stage 14.
 
 Network isolation and container hardening reduce exposure but do not prevent unauthorised access by clients that can reach the API.
 
-API security will be addressed in the next implementation stage.
+See Phase 9 for the completed JWT and BOLA implementation.
 
 ---
 
@@ -696,107 +698,227 @@ code and failure when the ownership control was removed.
 - Additional integration testing is needed for database behaviour.
 - The current test suite checks known authentication and
   authorisation scenarios, not every possible vulnerability.
-- GitHub repository rules must enforce required status checks
-  before merging to guarantee a pre-merge gate.
+- GitHub branch rules now enforce the required security check.
+
+---
+
+
+### Stage 16 — Secure SDLC and Software Supply Chain
+
+**Status: Completed — Verified locally and through GitHub Actions.**
+
+#### Security Objective
+
+Introduce automated security checks throughout CI/CD and
+reduce the risk of building or publishing untrusted software.
+
+#### Implemented Controls
+
+**Static Application Security Testing (SAST)**
+
+Bandit scans the Python application for qualifying insecure
+coding patterns.
+
+Local scan evidence: 134 application code lines scanned,
+with no qualifying findings reported.
+
+**Software Composition Analysis (SCA)**
+
+pip-audit checks production dependencies for known
+vulnerabilities using `requirements.lock`.
+
+The verified dependency audit reported no known vulnerabilities
+at the time of testing.
+
+**Secret Scanning**
+
+Gitleaks scans Git history for potentially exposed secrets.
+
+The local history scan covered 16 commits without identifying
+leaks. A separate tracked working-file scan also found none.
+
+**Automated Security Regression Tests**
+
+pytest runs 13 JWT and BOLA tests covering:
+
+- Missing and invalid access tokens.
+- Expired tokens and invalid signatures.
+- Incorrect JWT audiences.
+- Required authentication.
+- Customer ownership enforcement.
+- Owner-filtered customer listings.
+
+A deliberate BOLA regression caused four tests to fail
+locally and in GitHub Actions.
+
+The vulnerable changes were not merged.
+
+**GitHub Actions Security**
+
+- Main branch protected by a GitHub ruleset.
+- Pull requests required before merging.
+- `container-security` is a required status check.
+- Force pushes and branch deletion blocked.
+- Five third-party GitHub Actions pinned to commit SHAs.
+- Build and publishing jobs use separate permissions.
+- Publishing only occurs after successful security checks.
+
+**Python Dependency Integrity**
+
+- Production dependencies pinned in `requirements.txt`.
+- SHA256 hashes generated in `requirements.lock`.
+- Fresh installation verified using `--require-hashes`.
+- Docker installs locked production dependencies.
+- GitHub Actions audits and installs the locked dependencies.
+
+**Container Release Verification**
+
+- ARM64 image build succeeded.
+- Non-root UID 10001 verified.
+- API health endpoint returned HTTP 200.
+- Trivy security gate passed.
+- Verified image published to GHCR.
+
+#### Security Evidence
+
+| Verification | Evidence |
+|---|---|
+| JWT/BOLA tests | 13 passing tests |
+| Controlled BOLA regression | 4 failures detected |
+| Bandit | No qualifying findings |
+| pip-audit | No known vulnerabilities |
+| Gitleaks | No leaks found in tested history |
+| Dependency lock | Hash-verified installation passed |
+| GitHub branch protection | Required CI check enforced |
+| SHA-pinned Actions | Successful CI/CD run |
+| ARM64 image | Build and runtime checks passed |
+| Trivy | Security policy passed |
+| GHCR | Image published after successful checks |
+
+#### Pull Request Evidence
+
+- [BOLA regression testing](https://github.com/YusTech123/pi-cloud-security-lab/pull/2)
+- [Automated security scanning](https://github.com/YusTech123/pi-cloud-security-lab/pull/3)
+- [GitHub Actions SHA pinning](https://github.com/YusTech123/pi-cloud-security-lab/pull/4)
+- [Hash-locked dependencies](https://github.com/YusTech123/pi-cloud-security-lab/pull/5)
+
+[Verified Stage 16 publishing run](https://github.com/YusTech123/pi-cloud-security-lab/actions/runs/52001033369)
+
+#### Residual Risks
+
+The controls reduce risk but do not establish that
+the application or release process is vulnerability-free.
+
+Further improvements include:
+
+- Production-grade OIDC identity integration.
+- Container signing and signature verification.
+- SBOM generation and provenance attestation.
+- Broader Kubernetes default-deny policies.
+- Runtime threat detection and alerting.
+- Database restore testing.
 
 ---
 
 ## CI/CD and Software Supply Chain
 
-The CI/CD pipeline implements automated security checks before allowing a container image to be published.
+GitHub Actions validates security controls before allowing
+the verified container image to be published.
 
-```mermaid
-flowchart TD
-    A[Source Code Commit] --> B[Checkout Repository]
-    B --> C[Build ARM64 Image]
-    C --> D[Verify Architecture]
-    D --> E[Verify Non-root User]
-    E --> F[Application Smoke Test]
-    F --> G[Trivy Vulnerability Scan]
-    G --> H{Security Gate Passed?}
+### Security Pipeline
 
-    H -->|No| I[Fail Pipeline]
-    I --> J[Investigate and Remediate]
-    J --> A
-
-    H -->|Yes| K[Export Verified Image]
-    K --> L[Upload Image Artifact]
-    L --> M[Publish Job]
-    M --> N[GitHub Container Registry]
-    N -. Planned .-> O[Kubernetes Deployment]
+```text
+Pull Request
+    |
+    v
+JWT / BOLA regression tests
+    |
+Bandit SAST
+    |
+pip-audit SCA
+    |
+Gitleaks secret scanning
+    |
+ARM64 Docker build
+    |
+Non-root and API health checks
+    |
+Trivy container scan
+    |
+Required security check
+    |
+Merge to protected main
+    |
+Verified image published to GHCR
 ```
 
-### Pipeline Security Controls
+### Security Controls
 
-| Control | Security Purpose |
+| Control | Implementation |
 |---|---|
-| Read-only build token | Reduce CI/CD permissions |
-| Separate publishing job | Restrict registry write access |
-| Automated container scanning | Detect vulnerable image components |
-| Security gate | Block images that violate the vulnerability threshold |
-| Non-root verification | Validate container runtime identity |
-| Application smoke test | Identify application startup failures |
-| Image artifact transfer | Publish the image that was actually tested |
-| Git commit SHA tagging | Associate images with source code revisions |
-| Image digest | Support immutable deployments |
-| GitHub-generated token | Avoid long-lived registry credentials |
+| Branch protection | Required pull requests and CI checks |
+| Authentication testing | pytest JWT tests |
+| Authorisation testing | pytest BOLA tests |
+| SAST | Bandit |
+| Dependency auditing | pip-audit |
+| Secret detection | Gitleaks |
+| Dependency integrity | SHA256 hash-locked packages |
+| Action integrity | Full commit SHA pinning |
+| Container verification | ARM64, non-root and health checks |
+| Image security | Trivy HIGH/CRITICAL gate |
+| Publishing permissions | Separate limited-permission job |
+| Image versioning | Git commit SHA tags |
+| Deployment references | Immutable image digests |
 
 ### Vulnerability Policy
 
-The current Trivy security gate blocks fixable HIGH and CRITICAL vulnerabilities.
+Trivy blocks fixable HIGH and CRITICAL vulnerabilities.
 
-Unfixed vulnerabilities are excluded from the blocking criteria and require separate assessment.
-
-A successful pipeline does not guarantee that the image is free from all vulnerabilities.
+Unfixed vulnerabilities require separate risk assessment
+rather than being treated as automatically safe.
 
 ### Container Registry
 
-```text
-ghcr.io/yustech123/pi-cloud-security-lab
-```
+`ghcr.io/yustech123/pi-cloud-security-lab`
 
-Published images are tagged using their corresponding Git commit SHA.
-
-Kubernetes deployments will reference the immutable image digest rather than a mutable tag.
+Images are published after successful main-branch security
+checks. The Kubernetes deployment must be updated separately
+to use a newly published verified digest.
 
 [View GitHub Actions](https://github.com/YusTech123/pi-cloud-security-lab/actions)
 
----
-
 ## Security Controls and Evidence
 
-| Security Control | Risk Addressed | Evidence / Status |
-|---|---|---|
-| Pod Security Admission | Privileged workload deployment | Verified - privileged Pod rejected |
-| Non-root API container | Excessive container privileges | Verified - UID 10001 |
-| Non-root PostgreSQL | Excessive database container privileges | Configured |
-| Dropped Linux capabilities | Unnecessary system privileges | Configured for PostgreSQL |
-| Seccomp | Unrestricted system calls | RuntimeDefault configured |
-| Privilege escalation restrictions | Container privilege escalation | Configured for PostgreSQL |
-| Kubernetes Secrets | Hardcoded database credentials | Configured for PostgreSQL |
-| Database least privilege | Excessive database permissions | SELECT allowed, DELETE denied |
-| Parameterised SQL queries | SQL injection | Implemented |
-| Environment-based credentials | Hardcoded application passwords | Implemented |
-| Generic error responses | Exposure of internal application details | Implemented; failure testing pending |
-| Resource limits | Uncontrolled resource consumption | Configured for PostgreSQL |
-| Persistent storage | Data loss during Pod replacement | PVC bound; recovery testing pending |
-| Container vulnerability scanning | Vulnerable container components | Trivy gate verified |
-| Vulnerability remediation | Known vulnerable dependencies | Two HIGH findings addressed; rescan passed |
-| CI/CD security gate | Publishing vulnerable builds | Verified |
-| Pipeline least privilege | Excessive CI/CD permissions | Separate build and publishing jobs |
-| Immutable image deployment | Image substitution | Digest available; deployment pending |
-| NetworkPolicies | Unnecessary network reachability | Planned |
-| Kubernetes workload identity | Excessive workload permissions | Planned |
-| API authentication | Unauthorised API access | Local JWT tests passed; Kubernetes rollout pending |
-| API authorisation | Unauthorised access to customer records | Local BOLA remediation verified; Kubernetes rollout pending |
-| SAST, SCA and secrets scanning | Vulnerable code and exposed credentials | Planned |
-| Runtime detection | Undetected malicious activity | Planned |
+| Security Control | Evidence / Status |
+|---|---|
+| Pod Security Admission | Privileged Pod rejected |
+| API non-root execution | UID 10001 verified |
+| PostgreSQL security context | Configured |
+| ServiceAccount token isolation | Verified in running API |
+| JWT authentication | Verified locally and in K3s |
+| BOLA protection | Cross-owner lookups rejected |
+| Database least privilege | SELECT allowed, DELETE denied |
+| Parameterised SQL | Implemented |
+| PostgreSQL ingress NetworkPolicy | Unauthorised Pod blocked |
+| Authorised API database access | Verified |
+| Persistent storage | PVC bound |
+| Automated security tests | 13 passed |
+| BOLA regression detection | 4 failures reproduced |
+| Bandit SAST | Passed |
+| pip-audit SCA | Passed |
+| Gitleaks secret scanning | Passed |
+| Trivy image scanning | Passed |
+| Python dependency hashes | Verified |
+| GitHub Actions SHA pinning | Implemented and tested |
+| Protected main branch | Required check enforced |
+| GHCR image publishing | Verified |
+| Restricted Pod Security enforcement | Pending |
+| Broad default-deny network isolation | Pending |
+| Runtime monitoring | Pending |
+| Database restore testing | Pending |
 
-These controls form part of a defence-in-depth strategy.
-
-Additional testing will assess control effectiveness, potential bypasses and residual risks.
-
----
+Security verification is based on the recorded tests
+and is not a guarantee against all possible attacks.
 
 ## Vulnerability Detection and Remediation
 
@@ -828,7 +950,7 @@ Removing the unnecessary components was considered an appropriate remediation be
 Updated the Dockerfile to remove unnecessary Python packaging tools after installing application dependencies.
 
 ```dockerfile
-RUN python -m pip install --no-cache-dir -r requirements.txt \
+RUN python -m pip install --no-cache-dir --require-hashes -r requirements.lock \
     && python -m pip uninstall -y setuptools wheel \
     && python -m pip check
 ```
@@ -904,65 +1026,70 @@ Least privilege therefore reduces the blast radius of a compromise but does not 
 
 ## The 4Cs of Cloud-Native Security
 
-This project follows the four layers of cloud-native security.
-
 | Layer | Implemented Controls | Remaining Work |
 |---|---|---|
-| Code | Parameterised SQL queries, environment-based credentials, generic error handling | SAST, SCA, secrets scanning, authentication and authorisation |
-| Container | Non-root execution, minimal base image, dependency remediation, Trivy scanning | Image signing, SBOM generation and additional runtime hardening |
-| Cluster | Pod Security Admission, Kubernetes Secrets, PostgreSQL security contexts | API deployment, RBAC, NetworkPolicies and runtime detection |
-| Cloud | GitHub-hosted CI/CD, restricted pipeline tokens, container registry | Production cloud IAM, logging, encryption and network architecture assessment |
+| Code | JWT, BOLA tests, parameterised SQL, Bandit, pip-audit, Gitleaks | Input validation, OIDC, broader integration tests |
+| Container | Non-root UID, reduced capabilities, Trivy, hash-locked dependencies | Signing, SBOM, provenance, base-image digest pinning |
+| Cluster | K3s, Pod Security Admission, ServiceAccount isolation, PostgreSQL NetworkPolicy | Restricted enforcement, default-deny, RBAC review |
+| Cloud / Delivery | Protected GitHub branch, SHA-pinned Actions, security gates, GHCR | Cloud IAM assessment, centralised security monitoring |
 
-The Raspberry Pi provides a local environment for demonstrating Kubernetes security.
-
-Public cloud services such as Azure Kubernetes Service, managed databases, Key Vault and cloud-native identity services are not currently deployed.
-
-Production cloud controls will be considered as part of the architecture assessment.
-
----
+The Raspberry Pi is a local laboratory rather than
+a production Azure or AWS deployment.
 
 ## Security Assurance
 
-Security assurance focuses on demonstrating that controls are effective, rather than simply confirming that they exist.
+Security assurance focuses on demonstrating that a
+control works, not simply confirming that it is configured.
 
-| Control | Expected Behaviour | Evidence | Proposed Metric |
-|---|---|---|---|
-| Pod Security Admission | Reject privileged workloads | Forbidden admission response | Percentage of prohibited workloads rejected |
-| Database least privilege | Deny unauthorised database operations | SELECT allowed; DELETE denied | Percentage of permission tests passed |
-| Non-root execution | Application runs without root privileges | UID 10001 verified in CI | Percentage of release images running as non-root |
-| Vulnerability scanning | Block fixable HIGH and CRITICAL vulnerabilities | Failed and successful Trivy runs | Percentage of release images scanned |
-| CI/CD publishing gate | Publish only after successful security checks | Successful dependent publishing job | Percentage of releases passing required checks |
+| Control | Evidence |
+|---|---|
+| Pod admission | Privileged workload rejected |
+| Database permissions | Restricted role denied DELETE |
+| Network isolation | Unauthorised Pod could not connect |
+| API authentication | Missing and invalid JWTs rejected |
+| Customer authorisation | Cross-owner requests rejected |
+| Regression protection | Deliberately vulnerable code failed CI |
+| Container identity | Non-root UID verified |
+| SAST/SCA/secret scanning | Automated CI checks passed |
+| Dependency integrity | Hash-locked installation verified |
+| Supply-chain integrity | GitHub Actions pinned to commit SHAs |
+| Release gate | Publishing depends on security checks |
+| GHCR publishing | Successful verified-image release |
 
-These metrics represent proposed ongoing assurance measurements.
+### Assurance Limitations
 
-Further work will introduce repeatable security tests, remediation ownership and exception-handling procedures.
+The pytest suite uses a simulated database connection,
+not a real PostgreSQL instance.
 
----
+Scanner results are point-in-time findings.
+
+The lab does not yet provide continuous runtime detection,
+production-grade identity management or verified disaster recovery.
 
 ## Residual Risks and Limitations
 
-This project is a controlled learning environment rather than a production-ready deployment.
+The project remains a controlled learning environment.
 
-| Risk | Current Assessment | Planned Mitigation |
-|---|---|---|
-| Unauthorised API access | Customer endpoints lack authentication | Implement API authentication and authorisation |
-| Excessive network reachability | Network isolation not yet enforced | Kubernetes NetworkPolicies |
-| Compromised application identity | Application can read customer data | Restrict permissions and introduce additional access controls |
-| Excessive database permissions | INSERT granted but not currently required | Review and reduce database grants |
-| Credential exposure | Kubernetes Secrets are not a complete secrets-management solution | Assess encryption at rest and secret access |
-| Vulnerable dependencies | Image scan cannot identify every vulnerability | SCA, regular rescanning and remediation |
-| Software supply chain compromise | Third-party actions and base images use version tags | Immutable action and image references, provenance and signing |
-| Undetected runtime attacks | Runtime detection not yet implemented | Logging, monitoring and detection tests |
-| Storage failure | Database uses single-node local storage | Backup and recovery testing |
-| Availability | Single-node Kubernetes architecture | Document production high-availability requirements |
+| Residual Risk | Planned Improvement |
+|---|---|
+| Local JWT signing and manual test tokens | OIDC / OAuth2 integration and rotation |
+| Compromised authorised API can reach PostgreSQL | Reduce permissions and strengthen monitoring |
+| Database INSERT permission exceeds current read-only API needs | Review database grants |
+| No full namespace default-deny policy | Expand ingress and egress policies |
+| Pod Security restricted level not enforced | Test and enforce Restricted profile |
+| Kubernetes Secrets limitations | Assess encryption and access controls |
+| Base image uses a version tag | Pin and update verified base-image digest |
+| Unsigned container images | Add signing and signature verification |
+| No continuous runtime threat detection | Implement monitoring and alerting |
+| Database recovery not proven | Perform restore testing |
+| Single-node Raspberry Pi cluster | Document availability and recovery requirements |
 
-Risk prioritisation will consider:
+Risk prioritisation considers:
 
-**Vulnerability + Exposure + Reachability + Identity + Sensitive Data + Blast Radius**
+**Severity + Exposure + Reachability + Identity + Data + Blast Radius**
 
-Scanner severity alone will not determine remediation priority.
-
----
+Passing CI/CD checks reduces known risks but does not
+mean the application is production-ready.
 
 ## Local Development and Verification
 
@@ -987,7 +1114,7 @@ python3 -m venv .venv
 
 source .venv/bin/activate
 
-python -m pip install -r requirements.txt
+python -m pip install --require-hashes -r requirements.lock
 ```
 
 ### Check Kubernetes Resources
@@ -1072,79 +1199,65 @@ curl -i http://127.0.0.1:5000/customers/999
 
 ### Infrastructure and Application
 
-- [x] Configure Raspberry Pi 5.
-- [x] Enable Linux memory cgroups.
-- [x] Install K3s Kubernetes.
-- [x] Verify Kubernetes cluster health.
-- [x] Create dedicated application namespace.
-- [x] Develop Flask REST API.
-- [x] Configure GitHub repository.
+- [x] Configure Raspberry Pi 5 and K3s.
+- [x] Verify cluster health and persistent storage.
+- [x] Create Flask REST API.
 - [x] Deploy PostgreSQL StatefulSet.
-- [x] Configure persistent storage.
-- [x] Create and verify customer database schema.
 - [x] Integrate Flask with PostgreSQL.
-- [x] Containerise Flask using Docker and Gunicorn.
-- [x] Deploy Flask container into Kubernetes.
-- [x] Verify end-to-end Kubernetes application connectivity.
+- [x] Containerise the API for ARM64.
+- [x] Deploy Flask into Kubernetes.
+- [x] Verify application and database connectivity.
 
 ### Security Implementation
 
-- [x] Configure Pod Security Admission.
+- [x] Configure Pod Security Admission Baseline.
 - [x] Verify privileged Pod rejection.
-- [x] Implement least-privilege database access.
-- [x] Verify restricted database permissions.
+- [x] Configure non-root container execution.
+- [x] Implement least-privilege database identity.
 - [x] Implement parameterised SQL queries.
-- [x] Implement environment-based credentials.
-- [x] Configure PostgreSQL container security context.
-- [x] Verify non-root API container execution.
-- [x] Configure GitHub Actions CI pipeline.
+- [x] Restrict Kubernetes ServiceAccount token mounting.
+- [x] Implement PostgreSQL ingress NetworkPolicy.
+- [x] Verify authorised and unauthorised connectivity.
+- [x] Implement JWT authentication.
+- [x] Implement customer-level BOLA protection.
+- [x] Deploy JWT security configuration to Kubernetes.
+- [x] Implement 13 JWT/BOLA security regression tests.
+- [x] Demonstrate controlled CI failure using a BOLA regression.
+- [x] Integrate Bandit SAST.
+- [x] Integrate pip-audit dependency scanning.
+- [x] Integrate Gitleaks secret scanning.
 - [x] Implement Trivy container scanning.
-- [x] Remediate identified HIGH vulnerabilities.
-- [x] Verify vulnerability remediation.
-- [x] Separate build and publishing permissions.
-- [x] Publish verified container image to GHCR.
-- [x] Deploy application using an immutable image digest.
-- [x] Configure a dedicated Kubernetes ServiceAccount.
-- [x] Disable and verify unnecessary ServiceAccount token mounting.
-- [x] Implement PostgreSQL Kubernetes NetworkPolicy.
-- [x] Verify unauthorised Pod connectivity is blocked.
-- [x] Verify authorised Flask-to-PostgreSQL connectivity.
+- [x] Implement required GitHub Actions security gate.
+- [x] Protect main using a GitHub branch ruleset.
+- [x] Pin GitHub Actions to full commit SHAs.
+- [x] Generate SHA256-hashed Python dependency lockfile.
+- [x] Enforce hashed dependencies in Docker and CI.
+- [x] Publish verified ARM64 image to GHCR.
+- [x] Deploy an immutable container image digest.
 - [ ] Enforce Restricted Pod Security Standards.
-- [ ] Implement default-deny network policies and API egress restrictions.
-- [ ] Review Kubernetes RBAC and workload identity permissions.
-- [x] Implement and locally test JWT authentication.
-- [x] Implement and locally test customer ownership authorisation.
-- [x] Deploy and verify authentication and authorisation in Kubernetes.
+- [ ] Implement broader default-deny NetworkPolicies.
+- [ ] Review workload RBAC permissions.
 - [ ] Implement additional API input validation.
-- [ ] Implement SAST, SCA and secrets scanning.
-- [ ] Harden the software supply chain with action SHA pinning and image signing.
+- [ ] Introduce production-style identity management.
+- [ ] Generate an SBOM and verify container signatures.
 - [ ] Implement runtime monitoring and detection.
-- [ ] Perform database backup and recovery testing.
+- [ ] Complete database backup and recovery testing.
 
 ### Security Assurance and Documentation
 
-- [x] Verify privileged container rejection.
-- [x] Verify database least-privilege enforcement.
-- [x] Verify container runtime identity.
-- [x] Verify vulnerability detection and remediation.
-- [x] Verify CI/CD security gate.
-- [x] Verify container registry publishing.
-- [x] Verify Kubernetes application deployment.
-- [x] Verify database network isolation.
-- [x] Implement 13 automated JWT and BOLA security tests.
-- [x] Integrate security regression tests into GitHub Actions.
-- [x] Verify CI failure using a controlled BOLA regression.
-- [ ] Enforce required security checks with GitHub branch rules.
-- [ ] Create detailed threat model covering five scenarios.
-- [ ] Diagram a complete attack path.
-- [ ] Perform realistic attack-path testing.
-- [ ] Assess security control effectiveness.
-- [ ] Document risk prioritisation and residual risk.
-- [ ] Map controls to NIST SSDF and OWASP frameworks.
-- [ ] Create security evidence documentation.
-- [ ] Publish complete technical article on Medium.
-
----
+- [x] Document key application security controls.
+- [x] Verify database permissions.
+- [x] Verify network isolation.
+- [x] Test authentication and authorisation.
+- [x] Demonstrate BOLA regression detection.
+- [x] Verify SAST, SCA and secret scanning.
+- [x] Verify protected pull-request checks.
+- [x] Verify ARM64 image build and release publishing.
+- [x] Document Stage 16 implementation and evidence.
+- [ ] Complete detailed attack-path threat modelling.
+- [ ] Perform broader runtime attack testing.
+- [ ] Map completed controls to security frameworks.
+- [ ] Publish final technical article on Medium.
 
 ## Framework Mapping
 
@@ -1177,21 +1290,21 @@ Detailed framework mapping will be completed alongside the final security assess
 
 ## Project Documentation
 
-A complete technical article will be published on Medium, covering:
+The project documentation covers the architecture,
+implementation stages, security controls, verification
+results, CI/CD hardening and remaining risks.
 
-- Architecture and security design.
-- Threat modelling and realistic attack paths.
-- Kubernetes and container security.
-- Identity and blast-radius analysis.
-- CI/CD and software supply chain security.
-- Vulnerability remediation.
-- API and database security.
-- Runtime detection and response.
-- Security assurance and residual risk.
+### Evidence
 
-**Medium article:** Coming soon.
+- [GitHub Actions](https://github.com/YusTech123/pi-cloud-security-lab/actions)
+- [Stage 16 security scanning PR](https://github.com/YusTech123/pi-cloud-security-lab/pull/3)
+- [SHA-pinning PR](https://github.com/YusTech123/pi-cloud-security-lab/pull/4)
+- [Dependency-locking PR](https://github.com/YusTech123/pi-cloud-security-lab/pull/5)
 
----
+A complete Medium article is being prepared.
+
+Documentation will be updated as the remaining
+Kubernetes and runtime security controls are implemented.
 
 ## Author
 
