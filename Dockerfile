@@ -14,9 +14,9 @@ RUN apt-get update \
        --shell /usr/sbin/nologin appuser
 
 # Install dependencies
-COPY requirements.txt .
+COPY requirements.lock .
 
-RUN python -m pip install --no-cache-dir -r requirements.txt \
+RUN python -m pip install --no-cache-dir --require-hashes --index-url https://pypi.org/simple -r requirements.lock \
     && python -m pip uninstall -y setuptools wheel \
     && python -m pip check
 

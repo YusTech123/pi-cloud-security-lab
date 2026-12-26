@@ -29,6 +29,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libpq5
+          python -m pip install --require-hashes --index-url https://pypi.org/simple -r requirements.lock
           python -m pip install -r requirements-dev.txt
           python -m pip check
 
@@ -45,7 +46,7 @@ jobs:
       # Stage 16: Software Composition Analysis
       - name: Audit Python dependencies
         run: |
-          pip-audit -r requirements.txt --no-deps
+          pip-audit --require-hashes -r requirements.lock
 
       # Stage 16: Install verified ARM64 Gitleaks binary
       - name: Install Gitleaks
